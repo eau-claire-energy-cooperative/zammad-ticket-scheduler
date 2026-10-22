@@ -2,7 +2,29 @@
 
 A lightweight Python scheduler that creates Zammad tickets automatically on a cron-style schedule.
 
-This project is designed for Docker use (logs to stdout, supports clean shutdown via `docker stop`, reloads config automatically). Starting with version 1.2, there is a UI built into the docker container that runs so you do not need to edit the yaml file to make changes.
+This project is designed for Docker use (logs to stdout, supports clean shutdown via `docker stop`, reloads config automatically). Starting with version 2.0, there is a UI built into the docker container that runs so you do not need to edit the yaml file to make changes.
+
+---
+
+## Table of Contents
+
+- [Background](#background)
+- [Features](#features)
+- [Install](#install)
+- [Scheduler UI](#scheduler-ui)
+- [Configuration](#configuration)
+- [Environment Variables](#environment-variables)
+- [YAML Options](#yaml-options)
+- [Usage](#usage)
+- [Manual Config Example](#manual-config-example)
+- [Logging](#logging)
+- [Exit Codes](#exit-codes)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Background
+
+Zammad does not natively create tickets on a recurring schedule. This project reads a schedule config (YAML) and uses the Zammad API to create tickets automatically on a cron-style schedule, for example recurring maintenance or checklist tasks. It was built in-house at Eau Claire Energy Cooperative and is shared as open source.
 
 ---
 
@@ -33,7 +55,7 @@ This project is designed for Docker use (logs to stdout, supports clean shutdown
 ### Install Dependencies
 
 ```bash
-pip install pyyaml croniter
+pip install -r requirements.txt
 ```
 
 ### Copy Sample Config Files
@@ -241,6 +263,12 @@ Logs will be written to:
 | `2` | Bad config / bad usage |
 | `4` | Ticket creation failure |
 | `5` | Network error |
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome. For larger changes, please open an issue first to discuss what you would like to change. Please update `CHANGELOG.md` (following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)) and the `VERSION` file when a change warrants a new version.
 
 ---
 
