@@ -204,6 +204,8 @@ office_hours:
 
 Office hours can also be set from the **Office Hours** section of the UI, and each job has an **Ignore office hours** checkbox.
 
+<img width="1516" height="301" alt="image" src="https://github.com/user-attachments/assets/a030a4e2-cef5-4080-81a3-44d1a4513905" />
+
 **Notes:**
 
 - Office hours apply per schedule file, so different files can use different hours.
