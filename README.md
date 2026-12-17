@@ -1,3 +1,10 @@
+<!--
+  AI-assisted: Claude (Anthropic) helped update this README for office hours.
+  Claude added: the Office Hours feature bullet, the "Office Hours" section and
+  table of contents entry, the `office_hours:` / `ignore_office_hours` YAML
+  options, and the queue notes in the Logging section.
+  All AI-assisted changes in this file have been reviewed by a human.
+-->
 # Zammad Ticket Scheduler
 
 A lightweight Python scheduler that creates Zammad tickets automatically on a cron-style schedule.
@@ -15,6 +22,7 @@ This project is designed for Docker use (logs to stdout, supports clean shutdown
 - [Configuration](#configuration)
 - [Environment Variables](#environment-variables)
 - [YAML Options](#yaml-options)
+- [Office Hours](#office-hours)
 - [Usage](#usage)
 - [Manual Config Example](#manual-config-example)
 - [Logging](#logging)
@@ -35,6 +43,7 @@ Zammad does not natively create tickets on a recurring schedule. This project re
 - Reloads schedule YAML when changed (no need to restart the whole container)
 - Supports multiple scheduled jobs
 - Supports multiple tickets per job run
+- Optional office hours: tickets due outside office hours are queued and created when office hours begin
 - Ticket defaults with per-ticket overrides
 - Optional owner assignment (`owner` lookup or `owner_id`)
 - Logs to stdout (Docker friendly)
@@ -116,6 +125,7 @@ This project uses:
 |-----|------|----------|
 | `zammad` | mapping | ❌ |
 | `defaults` | mapping | ❌ |
+| `office_hours` | mapping | ❌ |
 | `jobs` | list | ✅ |
 
 ### `zammad:` Options
@@ -133,6 +143,7 @@ Each job entry supports:
 | `name` | string | ❌ | Friendly job name |
 | `cron` | string | ✅ | Cron expression |
 | `tickets` | list | ❌ | List of tickets to create |
+| `ignore_office_hours` | bool | ❌ | Set to `true` to always create this job's tickets immediately, even outside office hours (default: `false`) |
 
 ---
 
@@ -160,6 +171,49 @@ Each ticket supports:
 | `body` | string | ✅ |
 | `type` | string | ❌ |
 | `internal` | bool | ❌ |
+
+### `office_hours:` Options
+
+| Key | Type | Required | Description |
+|-----|------|----------|-------------|
+| `enabled` | bool | ❌ | Turn office hours on or off (default: `true` when the block is present) |
+| `start` | string | ❌ | Start time, 24-hour `HH:MM` (default: `08:00`) |
+| `end` | string | ❌ | End time, 24-hour `HH:MM` (default: `17:00`). Use `24:00` for end of day |
+| `timezone` | string | ❌ | IANA timezone such as `America/Chicago`. Defaults to the server/container clock (the same clock cron uses, usually UTC in Docker) |
+| `days` | list | ❌ | Days office hours apply: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` (default: `mon`–`fri`) |
+
+---
+
+## Office Hours
+
+Each schedule file can optionally define office hours. When office hours are enabled:
+
+- A job that comes due **during** office hours creates its tickets right away, as normal.
+- A job that comes due **outside** office hours is added to a queue instead. Each time it comes due it is queued again, so an hourly job that fires overnight will queue one run per hour.
+- Once office hours begin, the queue is dispatched oldest first within about a minute, before any jobs due at that time.
+- Jobs with `ignore_office_hours: true` skip the queue and always run immediately.
+
+```yaml
+office_hours:
+  enabled: true
+  start: "08:00"
+  end: "17:00"
+  timezone: "America/Chicago"
+  days: [mon, tue, wed, thu, fri]
+```
+
+Office hours can also be set from the **Office Hours** section of the UI, and each job has an **Ignore office hours** checkbox.
+
+**Notes:**
+
+- Office hours apply per schedule file, so different files can use different hours.
+- Overnight windows work too (for example `start: "22:00"`, `end: "06:00"`). The hours after midnight count as part of the day the window started on.
+- The queue is saved to `./tmp/dispatch_queue.json`, so queued tickets survive a container restart.
+- Queued tickets are a snapshot of the job at the time it came due. Editing the job afterwards does not change tickets already in the queue.
+- If you disable office hours or delete the schedule file, anything already queued for that file is dispatched right away.
+- To discard queued tickets, stop the scheduler and delete (or edit) `./tmp/dispatch_queue.json`.
+- A queued run is attempted once when office hours begin. If it fails, it is logged and removed, the same as a normal job run.
+- Set `timezone` if your container runs in UTC (the Docker default) and your office does not. Without it, `08:00` means 08:00 on the server clock.
 
 ---
 
@@ -249,6 +303,13 @@ To also log into a file, set the environment variable:
 Logs will be written to:
 ```
 ./tmp/scheduler.log
+```
+
+When office hours are enabled, the log also shows when a job is queued, when office hours will begin, and when each queued run is dispatched:
+
+```
+Job queued (outside office hours): schedule.yaml / Daily ticket | will dispatch at 2026-12-18 08:00 | 1 queued for this file
+Job started: schedule.yaml / Daily ticket (queued at 2026-12-17T22:00:00)
 ```
 
 ---

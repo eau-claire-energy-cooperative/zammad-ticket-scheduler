@@ -1,8 +1,30 @@
+<!--
+  AI-assisted: Claude (Anthropic) added the 2.2 entry to this changelog
+  (office hours and the office-hours dispatch queue).
+  All AI-assisted changes in this file have been reviewed by a human.
+-->
 # Changelog
 
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+
+## 2.2
+
+### Added
+
+- Optional `office_hours:` block per schedule file (days, start/end time, timezone)
+- New `office_hours.py` module with the office-hours check and a queue saved to `./tmp/dispatch_queue.json`
+- Jobs that come due outside office hours are queued and created once office hours begin
+- Per-job `ignore_office_hours` option to always create tickets immediately
+- Office Hours section and per-job "Ignore office hours" checkbox in the UI
+- `tzdata` dependency so timezones work in the slim Docker image
+
+### Changed
+
+- `scheduler.py` now checks the queue each minute before running due jobs
+- `ui.py` now validates the `office_hours:` block and `ignore_office_hours`
+- README and `schedule.example.yaml` document office hours
 
 ## 2.1
 

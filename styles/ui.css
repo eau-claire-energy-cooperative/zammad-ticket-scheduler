@@ -1,3 +1,8 @@
+/*
+  AI-assisted: Claude (Anthropic) helped modify this file to add office hours.
+  Claude added: the .day-picker / .day-chip styles (bottom of file) for the Office Hours day picker.
+  All AI-assisted changes in this file have been reviewed by a human.
+*/
 :root {
   --bg: #f4f6f8;
   --panel: #ffffff;
@@ -449,4 +454,37 @@ button.small {
 .schedule-file-picker select {
   min-width: 220px;
   padding: 0.4rem 0.6rem;
+}
+/* AI-assisted (Claude): day-of-week picker for the Office Hours panel
+   (day name above a plain checkbox, days side by side) */
+.day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+}
+
+.day-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.day-chip span {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: capitalize;
+}
+
+.day-chip input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
 }

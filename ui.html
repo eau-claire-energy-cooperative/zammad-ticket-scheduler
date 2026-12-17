@@ -1,4 +1,12 @@
 <!doctype html>
+<!--
+  AI-assisted: Claude (Anthropic) helped modify this file to add office hours.
+  Claude added: the "Office Hours" panel (enable, start/end, timezone dropdown,
+  day-of-week picker),
+  the per-job "Ignore office hours" checkbox, and the matching load/validate/
+  clean-up logic in the script below.
+  All AI-assisted changes in this file have been reviewed by a human.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -60,6 +68,20 @@
     <section class="panel">
       <div class="section-header">
         <div>
+          <h2>Office Hours</h2>
+          <p>
+            When enabled, jobs that come due outside office hours are queued and their
+            tickets are created as soon as office hours begin again.
+          </p>
+        </div>
+      </div>
+
+      <div id="officeHours"></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-header">
+        <div>
           <h2>Jobs</h2>
           <p>Each job runs on its own cron schedule and creates one or more tickets.</p>
         </div>
@@ -83,6 +105,7 @@ let schedule = {
 };
 
 let currentScheduleFile = null;
+let loadedWithOfficeHours = false;
 
 async function loadScheduleFiles() {
   const response = await fetch("/api/schedules");
@@ -139,6 +162,18 @@ function blankTicket() {
   };
 }
 
+const OFFICE_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+function blankOfficeHours() {
+  return {
+    enabled: false,
+    start: "08:00",
+    end: "17:00",
+    timezone: "",
+    days: ["mon", "tue", "wed", "thu", "fri"]
+  };
+}
+
 function blankJob() {
   return {
     name: "",
@@ -155,6 +190,16 @@ function normalizeSchedule() {
 
   if (!Array.isArray(schedule.jobs)) schedule.jobs = [];
 
+  // An office_hours block with no "enabled" key counts as enabled (matches the scheduler).
+  if (!schedule.office_hours) {
+    schedule.office_hours = blankOfficeHours();
+  } else {
+    schedule.office_hours = { ...blankOfficeHours(), enabled: true, ...schedule.office_hours };
+  }
+  if (!Array.isArray(schedule.office_hours.days)) {
+    schedule.office_hours.days = blankOfficeHours().days;
+  }
+
   schedule.jobs.forEach(job => {
     if (!Array.isArray(job.tickets)) job.tickets = [];
 
@@ -167,6 +212,7 @@ function normalizeSchedule() {
 async function loadSchedule() {
   const res = await fetch(`/api/schedule?file=${encodeURIComponent(currentScheduleFile)}`);
   schedule = await res.json();
+  loadedWithOfficeHours = !!schedule.office_hours;
 
   normalizeSchedule();
   render();
@@ -174,7 +220,91 @@ async function loadSchedule() {
 
 function render() {
   renderDefaults();
+  renderOfficeHours();
   renderJobs();
+}
+
+function renderOfficeHours() {
+  const root = document.getElementById("officeHours");
+  const oh = schedule.office_hours;
+
+  const dayChips = OFFICE_DAYS.map(day => `
+    <label class="day-chip">
+      <span>${day}</span>
+      <input
+        type="checkbox"
+        ${oh.days.includes(day) ? "checked" : ""}
+        onchange="toggleOfficeDay('${day}', this.checked)"
+      >
+    </label>
+  `).join("");
+
+  root.innerHTML = `
+    <div class="form-grid">
+      <div class="field checkbox-field">
+        <label>Enabled</label>
+        <input
+          type="checkbox"
+          ${oh.enabled ? "checked" : ""}
+          onchange="setPath('office_hours.enabled', this.checked)"
+        >
+      </div>
+      ${fieldHtml("Start", "office_hours.start", oh.start || "", "08:00", "time", "small")}
+      ${fieldHtml("End", "office_hours.end", oh.end || "", "17:00", "time", "small")}
+      <div class="field large">
+        <label>Timezone</label>
+        <select onchange="setPath('office_hours.timezone', this.value)">
+          ${timezoneOptionsHtml(oh.timezone || "")}
+        </select>
+      </div>
+      <div class="field wide">
+        <label>Days</label>
+        <div class="day-picker">${dayChips}</div>
+      </div>
+    </div>
+  `;
+}
+
+// Common choices shown first; the full list comes from the browser.
+const COMMON_TIMEZONES = [
+  "America/Chicago",
+  "America/New_York",
+  "America/Denver",
+  "America/Phoenix",
+  "America/Los_Angeles",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+  "UTC"
+];
+
+function allTimezones() {
+  try {
+    return Intl.supportedValuesOf("timeZone");
+  } catch {
+    return COMMON_TIMEZONES;
+  }
+}
+
+function timezoneOptionsHtml(selected) {
+  const option = tz => `<option value="${escapeHtml(tz)}" ${tz === selected ? "selected" : ""}>${escapeHtml(tz)}</option>`;
+  const others = allTimezones().filter(tz => !COMMON_TIMEZONES.includes(tz));
+
+  // Keep a saved value visible even if this browser doesn't list it.
+  if (selected && !COMMON_TIMEZONES.includes(selected) && !others.includes(selected)) {
+    others.unshift(selected);
+  }
+
+  return `
+    <option value="" ${selected ? "" : "selected"}>Server time (default)</option>
+    <optgroup label="Common">${COMMON_TIMEZONES.map(option).join("")}</optgroup>
+    <optgroup label="All timezones">${others.map(option).join("")}</optgroup>
+  `;
+}
+
+function toggleOfficeDay(day, checked) {
+  const days = new Set(schedule.office_hours.days || []);
+  if (checked) days.add(day); else days.delete(day);
+  schedule.office_hours.days = OFFICE_DAYS.filter(d => days.has(d));
 }
 
 function renderDefaults() {
@@ -245,6 +375,14 @@ function renderJobs() {
       <div class="form-grid job-settings">
         ${fieldHtml("Name", `jobs.${jobIndex}.name`, job.name || "", "Optional display name")}
         ${fieldHtml("Cron *", `jobs.${jobIndex}.cron`, job.cron || "", "0 8 * * 1")}
+        <div class="field checkbox-field">
+          <label>Ignore office hours</label>
+          <input
+            type="checkbox"
+            ${job.ignore_office_hours ? "checked" : ""}
+            onchange="setPath('jobs.${jobIndex}.ignore_office_hours', this.checked)"
+          >
+        </div>
       </div>
 
       <div class="subheader">
@@ -391,6 +529,18 @@ function validateLocal() {
   const defaults = schedule.defaults || {};
   const defaultArticle = defaults.article || {};
 
+  const oh = schedule.office_hours || {};
+  if (oh.enabled) {
+    if (!oh.start || !oh.end) {
+      errors.push("Office hours: start and end times are required.");
+    } else if (oh.start === oh.end) {
+      errors.push("Office hours: start and end cannot be the same time.");
+    }
+    if (!Array.isArray(oh.days) || !oh.days.length) {
+      errors.push("Office hours: select at least one day.");
+    }
+  }
+
   schedule.jobs.forEach((job, jobIndex) => {
     const jobLabel = `Job ${jobIndex + 1}`;
 
@@ -470,13 +620,22 @@ async function saveSchedule() {
 
   status.className = "status ok";
   status.textContent = `Saved ${currentScheduleFile}.`;
+  
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    status.className = "status";
+    status.textContent = "";
+  }, 5000);
 }
 
 function cleanSchedule() {
   cleanObject(schedule.defaults);
   cleanObject(schedule.defaults.article || {});
 
+  cleanOfficeHours();
+
   schedule.jobs.forEach(job => {
+    if (job.ignore_office_hours !== true) delete job.ignore_office_hours;
     cleanObject(job);
 
     job.tickets = job.tickets || [];
@@ -502,6 +661,19 @@ function cleanSchedule() {
   if (schedule.defaults.article.internal !== true) {
     schedule.defaults.article.internal = false;
   }
+}
+
+function cleanOfficeHours() {
+  const oh = schedule.office_hours;
+
+  // Leave files that never used office hours untouched.
+  if (!oh || (!oh.enabled && !loadedWithOfficeHours)) {
+    delete schedule.office_hours;
+    return;
+  }
+
+  oh.enabled = oh.enabled === true;
+  cleanObject(oh);
 }
 
 function cleanObject(obj) {

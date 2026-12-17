@@ -1,4 +1,7 @@
 # schedule.example.yaml
+# AI-assisted: Claude (Anthropic) added the `office_hours:` block and the
+# `ignore_office_hours` job example to this file.
+# All AI-assisted changes in this file have been reviewed by a human.
 
 zammad:
   timeout: 30
@@ -8,6 +11,15 @@ defaults:
   article:
     type: "note"
     internal: false
+
+# Optional: only create tickets during office hours. Jobs that come due outside
+# these hours are queued and created as soon as office hours start again.
+office_hours:
+  enabled: true
+  start: "08:00"            # 24-hour HH:MM
+  end: "17:00"
+  timezone: "America/Chicago"  # optional; defaults to the server/container clock
+  days: [mon, tue, wed, thu, fri]
 
 jobs:
   - name: "Normal scheduled ticket (uses defaults)"
@@ -43,3 +55,14 @@ jobs:
           body: |
             This ticket uses the default group and default article settings.
         checklist_template_id: 3
+
+  - name: "After-hours ticket (ignores office hours)"
+    cron: "0 22 * * *"
+    ignore_office_hours: true
+    tickets:
+      - title: "Nightly Check"
+        customer: "customer@example.com"
+        article:
+          subject: "Nightly Check"
+          body: |
+            This job is created immediately, even outside office hours.

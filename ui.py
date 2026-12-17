@@ -1,3 +1,9 @@
+# ---------------------------------------------------------------------------
+# AI-assisted: Claude (Anthropic) helped modify this file to add office hours.
+# Claude added: server-side validation of the `office_hours:` block and the
+# per-job `ignore_office_hours` flag (using office_hours.validate_office_hours).
+# All AI-assisted changes in this file have been reviewed by a human.
+# ---------------------------------------------------------------------------
 from datetime import datetime
 from pathlib import Path
 
@@ -7,6 +13,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+from office_hours import validate_office_hours
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = Path("/config")
@@ -139,6 +147,8 @@ def validate_schedule(data: dict):
         errors.append("jobs must be a list.")
         return errors
 
+    errors.extend(validate_office_hours(data.get("office_hours")))
+
     default_title = get_default(data, "title")
     default_customer = get_default(data, "customer")
     default_group = get_default(data, "group")
@@ -161,6 +171,10 @@ def validate_schedule(data: dict):
                 croniter(str(cron), datetime.now())
             except Exception as e:
                 errors.append(f"{job_label}: invalid cron '{cron}' — {e}")
+
+        ignore_oh = job.get("ignore_office_hours")
+        if ignore_oh is not None and not isinstance(ignore_oh, bool):
+            errors.append(f"{job_label}: ignore_office_hours must be true or false.")
 
         tickets = job.get("tickets", [])
 

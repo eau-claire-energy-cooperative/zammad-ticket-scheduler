@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+# ---------------------------------------------------------------------------
+# AI-assisted: Claude (Anthropic) helped modify this file to add office hours.
+# Claude added: reading each schedule file's `office_hours:` block, queueing
+# job runs that come due outside office hours (see office_hours.py), flushing
+# that queue once office hours open again, the per-job `ignore_office_hours`
+# option, and moving ticket creation into the shared run_job() helper.
+# All AI-assisted changes in this file have been reviewed by a human.
+# ---------------------------------------------------------------------------
 """
 scheduler.py
 
@@ -7,6 +15,9 @@ Simple cross-platform scheduler that:
 - Checks jobs every minute
 - When a job is due, writes a per-job temp config YAML into ./tmp/
 - Invokes zammad_create_ticket.main(["--config", <temp_yaml>])
+- Optional office hours (per schedule file): jobs that come due outside office
+  hours are queued in ./tmp/dispatch_queue.json and dispatched once office
+  hours open again
 - Logs to stdout (so it shows in `docker logs`)
 - Optionally logs to ./tmp/scheduler.log as well
 - Supports clean shutdown via SIGTERM / Ctrl+C
@@ -31,6 +42,7 @@ import yaml
 from croniter import croniter
 
 from zammad_create_ticket import main as create_main
+from office_hours import DispatchQueue, OfficeHours, parse_office_hours
 
 # Global shutdown flag set by signal handlers
 SHOULD_EXIT = False
@@ -156,6 +168,75 @@ def load_all_schedules(config_dir: Path) -> dict[Path, dict]:
 
     return configs
 
+def load_office_hours(configs: dict[Path, dict], logger: logging.Logger) -> dict[str, OfficeHours]:
+    """
+    Parse the `office_hours:` block of every schedule file.
+    Keyed by file name. Files without (or with invalid) office hours are left out,
+    which means their jobs dispatch immediately as they always have.
+    """
+    out: dict[str, OfficeHours] = {}
+
+    for schedule_path, cfg in configs.items():
+        try:
+            oh = parse_office_hours(cfg.get("office_hours"))
+        except ValueError as e:
+            logger.error(f"{schedule_path.name}: invalid office_hours ({e}); office hours NOT enforced for this file.")
+            continue
+
+        if oh:
+            out[schedule_path.name] = oh
+            logger.info(f"{schedule_path.name}: office hours {oh.describe()}")
+
+    return out
+
+
+def run_job(tmp_file: Path, run_cfg: dict, label: str, logger: logging.Logger) -> None:
+    """Write the per-job temp config and create the tickets in Zammad."""
+    try:
+        with tmp_file.open("w", encoding="utf-8") as fh:
+            yaml.safe_dump(run_cfg, fh, sort_keys=False)
+
+        logger.info(f"Job started: {label}")
+        rc = int(create_main(["--config", str(tmp_file)]))
+
+        if rc == 0:
+            logger.info(f"Job completed: {label}")
+        else:
+            logger.error(f"Job completed with errors: {label} (exit code {rc})")
+
+    except Exception as e:
+        logger.error(f"Job FAILED: {label} | Error: {e}", exc_info=True)
+
+
+def flush_queue(
+    queue: DispatchQueue,
+    office_hours: dict[str, OfficeHours],
+    tmp_dir: Path,
+    logger: logging.Logger,
+) -> None:
+    """
+    Dispatch queued job runs whose schedule file is now inside office hours.
+    If a file no longer has office hours (disabled or file removed), its queued
+    runs are dispatched right away so nothing is stranded.
+    """
+    for entry in queue.entries():
+        if SHOULD_EXIT:
+            return
+
+        schedule_file = entry.get("schedule_file", "")
+        oh = office_hours.get(schedule_file)
+        if oh and not oh.is_open():
+            continue
+
+        job_name = entry.get("job", "unnamed")
+        safe_name = safe_filename(f"{Path(schedule_file).stem}_{job_name}")
+        tmp_file = tmp_dir / f"sched_{safe_name}.yaml"
+        label = f"{schedule_file} / {job_name} (queued at {entry.get('queued_at')})"
+
+        run_job(tmp_file, entry.get("run_cfg") or {}, label, logger)
+        queue.remove(entry["id"])
+
+
 def run_scheduler(config_dir_str: str) -> None:
     global SHOULD_EXIT
 
@@ -177,6 +258,11 @@ def run_scheduler(config_dir_str: str) -> None:
     }
 
     prune_stale_tmp_files(configs, tmp_dir, logger)
+    office_hours = load_office_hours(configs, logger)
+
+    queue = DispatchQueue(tmp_dir / "dispatch_queue.json")
+    if len(queue):
+        logger.info(f"Loaded {len(queue)} queued job run(s) waiting for office hours.")
 
     last_run = datetime.now()
 
@@ -195,9 +281,16 @@ def run_scheduler(config_dir_str: str) -> None:
                 last_mtimes = current_mtimes
                 logger.info("Schedule config files changed; reloaded.")
                 prune_stale_tmp_files(configs, tmp_dir, logger)
+                office_hours = load_office_hours(configs, logger)
 
         except Exception as e:
             logger.error(f"Failed to reload schedule files: {e}", exc_info=True)
+
+        # Dispatch anything that was queued outside office hours first (oldest first).
+        try:
+            flush_queue(queue, office_hours, tmp_dir, logger)
+        except Exception as e:
+            logger.error(f"Failed to process office-hours queue: {e}", exc_info=True)
 
         for schedule_path, cfg in configs.items():
             jobs = cfg.get("jobs", []) or []
@@ -234,20 +327,21 @@ def run_scheduler(config_dir_str: str) -> None:
                     "tickets": job.get("tickets", []) or [],
                 }
 
-                try:
-                    with tmp_file.open("w", encoding="utf-8") as fh:
-                        yaml.safe_dump(run_cfg, fh, sort_keys=False)
+                # Outside office hours: queue it instead of creating tickets now.
+                oh = office_hours.get(schedule_path.name)
+                if oh and not job.get("ignore_office_hours") and not oh.is_open():
+                    try:
+                        queue.add(schedule_path.name, name, run_cfg)
+                        logger.info(
+                            f"Job queued (outside office hours): {schedule_path.name} / {name} | "
+                            f"will dispatch at {oh.next_open():%Y-%m-%d %H:%M} | "
+                            f"{queue.count_for(schedule_path.name)} queued for this file"
+                        )
+                    except Exception as e:
+                        logger.error(f"Job could not be queued: {schedule_path.name} / {name} | Error: {e}", exc_info=True)
+                    continue
 
-                    logger.info(f"Job started: {schedule_path.name} / {name}")
-                    rc = int(create_main(["--config", str(tmp_file)]))
-
-                    if rc == 0:
-                        logger.info(f"Job completed: {schedule_path.name} / {name}")
-                    else:
-                        logger.error(f"Job completed with errors: {schedule_path.name} / {name} (exit code {rc})")
-
-                except Exception as e:
-                    logger.error(f"Job FAILED: {schedule_path.name} / {name} | Error: {e}", exc_info=True)
+                run_job(tmp_file, run_cfg, f"{schedule_path.name} / {name}", logger)
 
         last_run = now
 
